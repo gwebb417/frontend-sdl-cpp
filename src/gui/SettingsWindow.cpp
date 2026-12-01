@@ -495,8 +495,9 @@ void SettingsWindow::DrawRemoteSettingsTab()
 
             ImGui::TableNextRow();
             LabelWithTooltip("  Password",
-                             "Required when other devices are allowed. Your phone's browser asks for it once\n"
-                             "(any user name). Press Enter to apply. Stored in the settings file as plain text.");
+                             "Required when other devices are allowed. Enter it once on the remote page, then the device\n"
+                             "stays signed in. Changing it signs out all devices. Press Enter to apply.\n"
+                             "Stored in the settings file as plain text.");
             PasswordSetting("remote.password");
 
             ImGui::EndDisabled();
@@ -722,7 +723,7 @@ void SettingsWindow::DrawHelpTab() const
 
         ImGui::SeparatorText("Saving");
         ImGui::Bullet();
-        ImGui::TextWrapped("%s", "Click \"Save Settings\" to keep changes after projectM closes, including those made with keys, the Options menu or the remote control. Changes made in this window also show [CHANGED - NOT SAVED] in the title.");
+        ImGui::TextWrapped("%s", "Click \"Save Settings\" to keep changes after projectM closes, including those made with keys, the Options menu or the remote control (which has its own \"Save all settings\" button). Changes made in this window also show [CHANGED - NOT SAVED] in the title.");
         ImGui::Bullet();
         ImGui::TextWrapped("Saved in: %s", userDataDir.c_str());
         ImGui::Bullet();
@@ -759,29 +760,16 @@ void SettingsWindow::SaveButton()
 {
     if (ImGui::Button("Save Settings"))
     {
-        try
-        {
-            auto configFile = _commandLineConfiguration->getString("app.UserConfigurationFile", "");
-            if (!configFile.empty())
-            {
-                _userConfiguration->save(configFile);
-                Poco::NotificationCenter::defaultCenter().postNotification(
-                    new Notification::DisplayToast("Settings saved!"));
-            }
-            else
-            {
-                Poco::NotificationCenter::defaultCenter().postNotification(
-                    new Notification::DisplayToast("Error saving settings"));
-            }
-        }
-        catch (...)
-        {
-            Poco::NotificationCenter::defaultCenter().postNotification(
-                new Notification::DisplayToast("Error saving settings"));
-        }
-
+        bool saved = ProjectMSDLApplication::instance().SaveUserConfiguration();
+        Poco::NotificationCenter::defaultCenter().postNotification(
+            new Notification::DisplayToast(saved ? "Settings saved!" : "Error saving settings"));
         _changed = false;
     }
+}
+
+void SettingsWindow::SettingsSaved()
+{
+    _changed = false;
 }
 
 void SettingsWindow::LabelWithTooltip(const std::string& label, const std::string& tooltipText)

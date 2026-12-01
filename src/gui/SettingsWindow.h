@@ -25,6 +25,11 @@ public:
     void Show();
 
     /**
+     * @brief Called after the settings were saved elsewhere (remote control), clears the "not saved" mark.
+     */
+    void SettingsSaved();
+
+    /**
      * @brief Draws the settings window.
      */
     void Draw();

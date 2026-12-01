@@ -335,6 +335,16 @@ RemoteControl::Result RenderLoop::ExecuteRemoteCommand(const RemoteControl::Comm
     {
         notificationCenter.postNotification(new Notification::PlaybackControl(Action::ToggleShuffle));
     }
+    else if (action == "save-settings")
+    {
+        // Same as "Save Settings" in the settings window: saves all current settings, not only the remote's.
+        bool saved = ProjectMSDLApplication::instance().SaveUserConfiguration();
+        if (saved)
+        {
+            _projectMGui.SettingsSaved();
+        }
+        toast(saved ? "Settings saved!" : "Error saving settings");
+    }
     else if (action == "favorite-save")
     {
         _projectMWrapper.SaveCurrentPresetToFavorites();
@@ -577,7 +587,7 @@ RemoteControl::Result RenderLoop::ExecuteRemoteCommand(const RemoteControl::Comm
     }
     // Toasts that explain why something wasn't done are reported as failures.
     const auto& message = toasts.back();
-    for (const char* refusal : {"works while", "must stay on", "is off while", "Could not", "Not in favorites", "No favorites", "No disabled presets", "Nothing to undo"})
+    for (const char* refusal : {"works while", "must stay on", "is off while", "Could not", "Not in favorites", "No favorites", "No disabled presets", "Nothing to undo", "Error saving"})
     {
         if (message.find(refusal) != std::string::npos)
         {

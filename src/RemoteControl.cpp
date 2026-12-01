@@ -4,13 +4,19 @@
 
 #include "notifications/DisplayToast.h"
 
+#include <Poco/DigestEngine.h>
 #include <Poco/File.h>
+#include <Poco/HMACEngine.h>
 #include <Poco/JSON/Object.h>
 #include <Poco/JSON/Parser.h>
 #include <Poco/Path.h>
+#include <Poco/RandomStream.h>
+#include <Poco/SHA2Engine.h>
 
 #include <Poco/Net/DNS.h>
+#include <Poco/Net/HTMLForm.h>
 #include <Poco/Net/HTTPBasicCredentials.h>
+#include <Poco/Net/HTTPCookie.h>
 #include <Poco/Net/HTTPRequestHandler.h>
 #include <Poco/Net/HTTPRequestHandlerFactory.h>
 #include <Poco/Net/HTTPServer.h>
@@ -36,8 +42,10 @@
 #include <iterator>
 #include <mutex>
 #include <sstream>
+#include <thread>
 
-const char* RemoteControlPage(); // RemoteControlPage.cpp
+const char* RemoteControlPage();       // RemoteControlPage.cpp
+const char* RemoteControlSignInPage(); // RemoteControlPage.cpp
 
 struct RemoteControl::Shared {
     std::mutex mutex;
@@ -53,6 +61,14 @@ struct RemoteControl::Shared {
     std::string statusJson{"{}"};
     bool requireAuthentication{false};
     std::string password;
+    /**
+     * Value of the sign-in cookie: HMAC of the password with a random key saved in the user data folder.
+     * It stays the same across restarts, so devices stay signed in, and changes with the password, which
+     * signs out all devices. The cookie doesn't reveal the password.
+     */
+    std::string sessionToken;
+
+    std::mutex signInMutex; //!< Only one sign-in attempt at a time, each failed one takes a second.
 
     // The page layout (Edit layout mode), saved by the page and shared by all devices.
     std::mutex layoutMutex;
@@ -64,6 +80,41 @@ namespace {
 
 constexpr size_t MaxQueuedCommands{64};
 constexpr std::streamsize MaxLayoutBytes{64 * 1024};
+constexpr std::streamsize MaxSignInBytes{4096};
+constexpr int SessionDays{400}; //!< Browsers keep cookies at most 400 days.
+const std::string SessionCookie{"projectm_remote"};
+
+/**
+ * @brief Reads the random key for the sign-in cookie from the user data folder, or creates it.
+ * If it can't be saved, a new key is used, and devices have to sign in again after a restart.
+ */
+std::string SessionKey(const std::string& path)
+{
+    {
+        std::ifstream file(path, std::ios::binary);
+        std::string key;
+        if (file && std::getline(file, key) && key.size() >= 32)
+        {
+            return key;
+        }
+    }
+
+    Poco::RandomInputStream random;
+    unsigned char bytes[32];
+    random.read(reinterpret_cast<char*>(bytes), sizeof(bytes));
+    std::string key = Poco::DigestEngine::digestToHex(Poco::DigestEngine::Digest(bytes, bytes + sizeof(bytes)));
+
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    file << key << "\n";
+    return key;
+}
+
+std::string SessionToken(const std::string& key, const std::string& password)
+{
+    Poco::HMACEngine<Poco::SHA2Engine256> hmac(key);
+    hmac.update("projectM remote session\n" + password);
+    return Poco::DigestEngine::digestToHex(hmac.digest());
+}
 
 /**
  * @brief Compares without stopping at the first difference, so response times don't reveal the password.
@@ -155,16 +206,30 @@ public:
             return;
         }
 
-        if (!Authenticated(request))
-        {
-            response.requireAuthentication("projectM remote control");
-            SendText(response, Status::HTTP_UNAUTHORIZED, "text/plain", "Password required");
-            return;
-        }
-
         Poco::URI uri(request.getURI());
         const auto& path = uri.getPath();
         const auto& method = request.getMethod();
+
+        if (path == "/signin")
+        {
+            HandleSignIn(request, response);
+            return;
+        }
+
+        if (!Authenticated(request))
+        {
+            if (path.rfind("/api/", 0) == 0)
+            {
+                // No WWW-Authenticate header, so browsers don't show their password popup. The page reloads
+                // and shows the sign-in page instead.
+                SendText(response, Status::HTTP_UNAUTHORIZED, "application/json", R"({"ok":false,"error":"Sign in again"})");
+            }
+            else
+            {
+                SendSignInPage(response, Status::HTTP_OK, "");
+            }
+            return;
+        }
 
         if (method == Poco::Net::HTTPRequest::HTTP_GET && (path == "/" || path == "/index.html"))
         {
@@ -267,6 +332,95 @@ public:
     }
 
 private:
+    void SendSignInPage(Poco::Net::HTTPServerResponse& response, Poco::Net::HTTPResponse::HTTPStatus status, const std::string& message)
+    {
+        std::string page = RemoteControlSignInPage();
+        auto placeholder = page.find("{{message}}");
+        if (placeholder != std::string::npos)
+        {
+            page.replace(placeholder, 11, message.empty() ? "" : "<p class=\"error\" role=\"alert\">" + message + "</p>");
+        }
+        SendText(response, status, "text/html; charset=utf-8", page);
+    }
+
+    /**
+     * @brief The sign-in form (POST /signin). With the right password, sets the cookie that keeps the device
+     * signed in and goes to the remote page.
+     */
+    void HandleSignIn(Poco::Net::HTTPServerRequest& request, Poco::Net::HTTPServerResponse& response)
+    {
+        using Status = Poco::Net::HTTPResponse::HTTPStatus;
+
+        std::string token;
+        bool required;
+        {
+            std::lock_guard<std::mutex> lock(_shared->mutex);
+            required = _shared->requireAuthentication;
+            token = _shared->sessionToken;
+        }
+
+        if (request.getMethod() != Poco::Net::HTTPRequest::HTTP_POST || !required)
+        {
+            response.redirect("/", Status::HTTP_SEE_OTHER);
+            return;
+        }
+
+        std::string body(static_cast<size_t>(MaxSignInBytes + 1), '\0');
+        request.stream().read(&body[0], MaxSignInBytes + 1);
+        body.resize(static_cast<size_t>(request.stream().gcount()));
+        if (static_cast<std::streamsize>(body.size()) > MaxSignInBytes)
+        {
+            SendText(response, Status::HTTP_REQUEST_ENTITY_TOO_LARGE, "text/plain", "Too large");
+            return;
+        }
+
+        std::string password;
+        try
+        {
+            Poco::Net::HTMLForm form;
+            form.read(body); // application/x-www-form-urlencoded
+            password = form.get("password", "");
+        }
+        catch (const Poco::Exception&)
+        {
+        }
+
+        bool correct;
+        {
+            // One attempt at a time, and a wrong password costs a second: guessing it takes far too long.
+            std::lock_guard<std::mutex> lock(_shared->signInMutex);
+            correct = PasswordCorrect(password);
+            if (!correct)
+            {
+                std::this_thread::sleep_for(std::chrono::seconds(1));
+            }
+        }
+
+        if (!correct)
+        {
+            SendSignInPage(response, Status::HTTP_UNAUTHORIZED, password.empty() ? "Enter the password." : "Wrong password.");
+            return;
+        }
+
+        Poco::Net::HTTPCookie cookie(SessionCookie, token);
+        cookie.setPath("/");
+        cookie.setMaxAge(SessionDays * 24 * 60 * 60);
+        cookie.setHttpOnly(true);
+        cookie.setSameSite(Poco::Net::HTTPCookie::SAME_SITE_LAX);
+        response.addCookie(cookie);
+        response.redirect("/", Status::HTTP_SEE_OTHER);
+    }
+
+    bool PasswordCorrect(const std::string& entered) const
+    {
+        std::string password;
+        {
+            std::lock_guard<std::mutex> lock(_shared->mutex);
+            password = _shared->password;
+        }
+        return !password.empty() && SecureEquals(entered, password);
+    }
+
     /**
      * @brief GET returns the saved page layout ("{}" if none), POST saves it ("{}" resets to the default).
      * Handled here on the server thread: only a file is read or written, projectM isn't touched.
@@ -384,6 +538,7 @@ private:
     bool Authenticated(const Poco::Net::HTTPServerRequest& request) const
     {
         std::string password;
+        std::string token;
         {
             std::lock_guard<std::mutex> lock(_shared->mutex);
             if (!_shared->requireAuthentication)
@@ -391,8 +546,18 @@ private:
                 return true;
             }
             password = _shared->password;
+            token = _shared->sessionToken;
         }
 
+        // Signed in on the sign-in page.
+        Poco::Net::NameValueCollection cookies;
+        request.getCookies(cookies);
+        if (!token.empty() && SecureEquals(cookies.get(SessionCookie, ""), token))
+        {
+            return true;
+        }
+
+        // The password sent with every request (HTTP Basic authentication), for scripts and other programs.
         if (!request.hasCredentials())
         {
             return false;
@@ -516,6 +681,12 @@ void RemoteControl::Start(const Settings& settings)
             std::lock_guard<std::mutex> lock(_shared->mutex);
             _shared->requireAuthentication = settings.allowOtherDevices;
             _shared->password = settings.password;
+            _shared->sessionToken.clear();
+            if (settings.allowOtherDevices)
+            {
+                auto keyPath = Poco::Path(ProjectMSDLApplication::instance().UserDataDir()).setFileName("remote-session.key").toString();
+                _shared->sessionToken = SessionToken(SessionKey(keyPath), settings.password);
+            }
             _shared->queue.clear();
         }
         {

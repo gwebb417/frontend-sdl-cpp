@@ -98,6 +98,11 @@ public:
     void ShowSettingsWindow();
 
     /**
+     * @brief Tells the settings window that the settings were saved (by the remote control).
+     */
+    void SettingsSaved();
+
+    /**
      * @brief Displays the about window.
      */
     void ShowAboutWindow();

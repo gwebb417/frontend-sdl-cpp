@@ -101,6 +101,9 @@ html.pm .pm-row { display: flex; }
 .layout-bar { display: flex; gap: 8px; margin-bottom: 8px; }
 .layout-bar button { flex: 1; min-height: calc(var(--h) * .8); font-size: calc(var(--fs) * .9); }
 .layout-bar #layout-reset { display: none; }
+.save-bar { margin-bottom: 12px; }
+.save-bar button { width: 100%; min-height: var(--h); font-size: var(--fs); }
+.save-bar .note { text-align: center; margin: 6px 4px 0; }
 .edit-only, .tools { display: none; }
 .hidden-item { display: none; }
 section.empty { display: none; }
@@ -278,6 +281,12 @@ html:not(.light) input[type=text], html:not(.light) input[type=number], html:not
     <div class="swatches" id="swatches"></div>
   </section>
 
+  <div class="save-bar">
+    <button id="save-settings">Save all settings</button>
+    <div class="note">Keeps all current projectM settings after it's closed, like Save Settings in the settings
+      window, not only the changes made here.</div>
+  </div>
+
   <div class="layout-bar">
     <button id="layout-edit">Edit layout</button>
     <button id="layout-reset">Reset to default</button>
@@ -309,6 +318,7 @@ async function post(action, value) {
   try {
     const response = await fetch("/api/" + action + (params.toString() ? "?" + params : ""),
       { method: "POST", headers: { "X-ProjectM": "1" }, signal: controller.signal });
+    if (response.status === 401) location.reload(); // Signed out (password changed): show the sign-in page.
     result = await response.json().catch(() => null);
     if (!result) result = { ok: false, error: "Error " + response.status };
     showConnection(true);
@@ -448,6 +458,7 @@ function render(s) {
 async function refresh() {
   try {
     const response = await fetch("/api/status", { cache: "no-store" });
+    if (response.status === 401) { location.reload(); return; }
     if (!response.ok) throw new Error(response.status);
     render(await response.json());
     showConnection(true);
@@ -466,6 +477,7 @@ const STEP_TYPES = [
   { action: "set-lock", label: "Preset lock", choices: [["1", "Locked"], ["0", "Unlocked"]] },
   { action: "set-shuffle", label: "Shuffle", choices: [["1", "On"], ["0", "Off"]] },
   { action: "favorite-save", label: "Save favorite" },
+  { action: "save-settings", label: "Save all settings" },
   { action: "mirror", label: "Mirror", choices: [["off", "No mirror"], ["leftright", "Left ▸ Right"], ["topbottom", "Top ▸ Bottom"], ["fourway", "4-Way"]] },
   { action: "zoom", label: "Zoom", range: [1, 4, 0.1], value: 1 },
   { action: "ambient-speed", label: "Ambient Speed", range: [0.1, 1, 0.05], value: 1 },
@@ -828,6 +840,7 @@ function setEditing(on) {
   if (!on) { clearTimeout(saveTimer); saveLayout(currentLayout()); }
 }
 
+$("save-settings").addEventListener("click", (event) => send("save-settings", null, event.currentTarget));
 $("layout-edit").addEventListener("click", () => setEditing(!editing));
 $("layout-reset").addEventListener("click", () => {
   if (!confirm("Reset the layout, appearance and custom buttons to the default for all devices?")) return;
@@ -922,6 +935,61 @@ refresh();
 setInterval(() => { if (!document.hidden) refresh(); }, 1000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 </script>
+</body>
+</html>
+)PAGE";
+    return page;
+}
+
+// The sign-in page, shown instead of the remote page until the password was entered once. A normal form (not the
+// browser's password popup), so phones can save the password, and the server can keep the device signed in.
+// "{{message}}" is replaced with an error message or removed.
+const char* RemoteControlSignInPage()
+{
+    static const char* page =
+        R"PAGE(<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111318">
+<title>projectM Remote</title>
+<style>
+:root { --bg: #111318; --panel: #1b1e26; --field: #262a35; --text: #e8eaf0; --muted: #9aa1b2; --accent: #7c5cff;
+  --bad: #ff5c7a; color-scheme: dark; }
+@media (prefers-color-scheme: light) {
+  :root { --bg: #dfe3ec; --panel: #ffffff; --field: #eceff5; --text: #14161c; --muted: #404757; --bad: #c0264a;
+    color-scheme: light; }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text);
+  font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 420px; margin: 0 auto; padding: 48px 16px; }
+form { background: var(--panel); border-radius: 14px; padding: 20px; }
+h1 { font-size: 20px; margin: 0 0 6px; }
+p { color: var(--muted); margin: 0 0 16px; font-size: 14px; }
+label { display: block; font-size: 14px; color: var(--muted); margin-bottom: 6px; }
+input[type=password] { width: 100%; font-size: 18px; padding: 12px; border-radius: 10px; border: 1px solid transparent;
+  background: var(--field); color: var(--text); }
+input[type=password]:focus { outline: 2px solid var(--accent); }
+button { width: 100%; margin-top: 16px; min-height: 52px; font-size: 17px; font-weight: 600; border: 0;
+  border-radius: 12px; background: var(--accent); color: #fff; }
+.error { color: var(--bad); font-size: 14px; margin: 12px 0 0; }
+.hidden { display: none; }
+</style>
+</head>
+<body>
+<main>
+<form method="post" action="/signin">
+  <h1>projectM Remote</h1>
+  <p>Enter the remote control password from projectM's settings. This device stays signed in.</p>
+  <input class="hidden" type="text" name="username" value="projectM" autocomplete="username" tabindex="-1" aria-hidden="true">
+  <label for="password">Password</label>
+  <input id="password" type="password" name="password" autocomplete="current-password" autofocus required>
+  {{message}}
+  <button type="submit">Sign in</button>
+</form>
+</main>
 </body>
 </html>
 )PAGE";

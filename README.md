@@ -226,14 +226,17 @@ preset name, and phones that support it vibrate briefly.
 2. To use it from your phone, also turn on **Allow Other Devices** and set a **Password** (press Enter to apply).
    Windows may ask whether projectM may use the network: allow it for private networks.
 3. Open the address shown in the settings in your phone's browser, e.g. `http://192.168.1.20:8765`. The phone must
-   be in the same network (Wi-Fi). The browser asks for the password once: any user name works.
+   be in the same network (Wi-Fi). Enter the password once: the phone stays signed in (for up to 400 days) and can
+   save the password like on any website. Changing the password signs out all devices. On an iPhone, a page added to
+   the home screen signs in separately from Safari.
 
 Without **Allow Other Devices**, the page only opens on the PC itself (`http://127.0.0.1:8765`). The connection is not
 encrypted, so only allow other devices in your home network. Web pages from other sites can't send commands to it.
 Tip: add the page to your phone's home screen.
 
 Settings changed with the remote apply right away and stay until projectM is closed, like changes in the menus. To
-keep them, click **Save Settings** in the settings window.
+keep them, tap **Save all settings** at the bottom of the page, or click **Save Settings** in the settings window.
+Both save all of projectM's current settings, including changes made on the PC, not only those made with the remote.
 
 ### Customizing the remote page
 

@@ -24,6 +24,13 @@ public:
     Poco::AutoPtr<Poco::Util::PropertyFileConfiguration> UserConfiguration();
 
     /**
+     * @brief Saves the user configuration layer (all current settings) to the user's settings file.
+     * Used by "Save Settings" in the settings window and by the remote control.
+     * @return true if saved.
+     */
+    bool SaveUserConfiguration();
+
+    /**
      * @brief Returns the command line override map.
      * @return The properties file instance which stores the UI settings.
      */

@@ -277,6 +277,11 @@ void ProjectMGUI::ShowSettingsWindow()
     _settingsWindow.Show();
 }
 
+void ProjectMGUI::SettingsSaved()
+{
+    _settingsWindow.SettingsSaved();
+}
+
 void ProjectMGUI::ShowAboutWindow()
 {
     _aboutWindow.Show();

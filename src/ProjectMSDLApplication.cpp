@@ -47,6 +47,24 @@ Poco::AutoPtr<Poco::Util::PropertyFileConfiguration> ProjectMSDLApplication::Use
     return _userConfiguration;
 }
 
+bool ProjectMSDLApplication::SaveUserConfiguration()
+{
+    try
+    {
+        auto configFile = _commandLineOverrides->getString("app.UserConfigurationFile", "");
+        if (configFile.empty())
+        {
+            return false;
+        }
+        _userConfiguration->save(configFile);
+        return true;
+    }
+    catch (...)
+    {
+        return false;
+    }
+}
+
 Poco::AutoPtr<Poco::Util::MapConfiguration> ProjectMSDLApplication::CommandLineConfiguration()
 {
     return _commandLineOverrides;
