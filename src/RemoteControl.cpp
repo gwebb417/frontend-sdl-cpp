@@ -674,7 +674,15 @@ void RemoteControl::Start(const Settings& settings)
         // 127.0.0.1 only accepts connections from this computer. 0.0.0.0 accepts them from the network.
         Poco::Net::SocketAddress address(settings.allowOtherDevices ? "0.0.0.0" : "127.0.0.1", static_cast<Poco::UInt16>(settings.port));
         Poco::Net::ServerSocket socket;
-        socket.bind(address, false);
+#ifdef _WIN32
+        // On Windows, reusing the address would let two programs use the same port.
+        constexpr bool reuseAddress{false};
+#else
+        // Without this, the port stays blocked for about a minute after a restart or a settings change,
+        // until the system has forgotten the old connections. A port in use by another program still fails.
+        constexpr bool reuseAddress{true};
+#endif
+        socket.bind(address, reuseAddress, false);
         socket.listen(16);
 
         {
