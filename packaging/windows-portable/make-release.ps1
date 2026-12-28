@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     1. Builds the static (DLL-free) Release exe in the build folder. If the folder doesn't exist yet,
-       it is configured first (see "Building the standalone Windows version" in the README).
+       it is configured first (see "Building the standalone Windows version" in BUILDING.md).
     2. Installs it into a clean staging folder.
     3. Downloads the current Cream of the Crop presets and Milkdrop texture pack from the official
        projectM repositories and copies them into "presets" and "textures".
